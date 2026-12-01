@@ -1,0 +1,23 @@
+# Build directories
+Debug/
+Debug_FLASH/
+Debug_RAM/
+Release/
+
+# Build files
+*.o
+*.elf
+*.map
+*.d
+*.hex
+*.bin
+*.su
+*.list
+
+# IDE workspace
+.metadata/
+*.log
+
+# Windows
+Thumbs.db
+Desktop.ini
