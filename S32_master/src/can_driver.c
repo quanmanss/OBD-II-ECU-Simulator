@@ -97,7 +97,7 @@ CAN_Status_t CAN_Init(CAN_Mode_t mode)
 
     // RX Mailbox chỉ lọc theo đúng 11 bit ID 0x7DF của OBD-II request
     MB_ID(RX_MB) = (0x7DFu << 18);
-    CAN0->RXIMR[RX_MB] = (0x7FFu << 18);
+    CAN0->RXIMR[RX_MB] = (0x7FFu << 18); // mask này bắt phải so khớp đúng 11 bit
 
 
     /* 10. RX MB sẵn sàng nhận */
@@ -122,13 +122,13 @@ CAN_Status_t CAN_Send(const CAN_Message_t *msg)
     uint8_t i;
 
     if (msg == 0 || msg->dlc > 8u || msg->id > 0x7FFu)
-        return CAN_ERROR;
+        return CAN_ERROR; // dlc quá 8byte hoặc id dài quá 11 bit
 
     for (i = 0u; i < msg->dlc; i++)
     {
         if (i < 4u) d0 |= (uint32_t)msg->data[i] << (24u - 8u * i);
         else        d1 |= (uint32_t)msg->data[i] << (24u - 8u * (i - 4u));
-    }
+    }  // chuyển từ 8byte sang 2 biến 32 bit ghi vào MB
 
     /* Đảm bảo MB inactive, xoá cờ cũ */
     MB_CS(TX_MB) = (CODE_TX_INACT << 24);
