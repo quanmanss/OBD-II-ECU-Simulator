@@ -1,8 +1,11 @@
 #include "can_driver.h"
 #include "S32K144.h"
+#include "can_matrix.h"
+
 
 #define TX_MB       0u
-#define RX_MB       1u
+#define RX_MB_FIRST    1u
+#define RX_MB_LAST     4u
 #define MB_WORDS    4u
 #define TIMEOUT     1000000u
 
@@ -15,6 +18,13 @@
 #define MB_D0(mb)    CAN0->RAMn[(mb) * MB_WORDS + 2u]
 #define MB_D1(mb)    CAN0->RAMn[(mb) * MB_WORDS + 3u]
 
+static const uint32_t rx_ids[] =
+{
+		ID_OBD_RES_ENGINE,  // MB1 - 0x7E8
+		ID_OBD_RES_TEMP,    // MB2 - 0x7E9
+		ID_ENGINE_ERROR,   // MB3 - 0x081
+		ID_TEMP_ERROR      // MB4 - 0x082
+};
 /* Chờ bit trong MCR đạt trạng thái mong muốn */
 static int WaitMCR(uint32_t mask, int set)
 {
@@ -92,16 +102,17 @@ CAN_Status_t CAN_Init(CAN_Mode_t mode)
     /* TX MB inactive */
     MB_CS(TX_MB) = (CODE_TX_INACT << 24);
 
-    /* RX MB inactive trước khi cấu hình */
-    MB_CS(RX_MB) = 0u;
+    /* 10. Configure RX Mailboxes */
+    for (i = RX_MB_FIRST; i <= RX_MB_LAST; i++)
+    {
+        MB_CS(i) = 0u;
 
-    // RX Mailbox chỉ lọc theo đúng 11 bit ID 0x7DF của OBD-II request
-    MB_ID(RX_MB) = (0x7DFu << 18);
-    CAN0->RXIMR[RX_MB] = (0x7FFu << 18); // mask này bắt phải so khớp đúng 11 bit
+        MB_ID(i) = rx_ids[i - RX_MB_FIRST] << 18;
 
+        CAN0->RXIMR[i] = (0x7FFu << 18);
 
-    /* 10. RX MB sẵn sàng nhận */
-    MB_CS(RX_MB) = (CODE_RX_EMPTY << 24);
+        MB_CS(i) = (CODE_RX_EMPTY << 24);
+    }
 
     /* Clear interrupt flags */
     CAN0->IFLAG1 = 0xFFFFFFFFu;
@@ -159,33 +170,48 @@ CAN_Status_t CAN_Send(const CAN_Message_t *msg)
 CAN_Status_t CAN_Receive(CAN_Message_t *msg)
 {
     uint32_t cs, id, d0, d1;
+    uint32_t mb;
     uint8_t i;
 
     if (msg == 0)
         return CAN_ERROR;
 
-    if ((CAN0->IFLAG1 & (1UL << RX_MB)) == 0u)
+    /* Tim RX Mailbox co ban tin */
+    for (mb = RX_MB_FIRST; mb <= RX_MB_LAST; mb++)
+    {
+        if (CAN0->IFLAG1 & (1UL << mb))
+            break;
+    }
+
+    if (mb > RX_MB_LAST)
         return CAN_NO_MESSAGE;
 
-    cs = MB_CS(RX_MB);          /* đọc CS trước để khoá MB */
-    id = MB_ID(RX_MB);
-    d0 = MB_D0(RX_MB);
-    d1 = MB_D1(RX_MB);
-    (void)CAN0->TIMER;          /* đọc TIMER để mở khoá MB */
+    /* Doc Mailbox */
+    cs = MB_CS(mb);
+    id = MB_ID(mb);
+    d0 = MB_D0(mb);
+    d1 = MB_D1(mb);
 
-    CAN0->IFLAG1 = (1UL << RX_MB);
-    MB_CS(RX_MB) = (CODE_RX_EMPTY << 24);   /* sẵn sàng nhận frame tiếp */
+    /* Clear flag va unlock */
+    CAN0->IFLAG1 = (1UL << mb);
+    (void)CAN0->TIMER;
 
-    msg->id  = (id >> 18) & 0x7FFu;
+    /* Giai ma ban tin */
+    msg->id = (id >> 18) & 0x7FFu;
     msg->dlc = (uint8_t)((cs >> 16) & 0xFu);
+
     if (msg->dlc > 8u)
         msg->dlc = 8u;
 
     for (i = 0u; i < 4u; i++)
     {
-        msg->data[i]      = (uint8_t)(d0 >> (24u - 8u * i));
-        msg->data[i + 4u] = (uint8_t)(d1 >> (24u - 8u * i));
+        msg->data[i] =
+            (uint8_t)(d0 >> (24u - 8u * i));
+
+        msg->data[i + 4u] =
+            (uint8_t)(d1 >> (24u - 8u * i));
     }
+
     return CAN_OK;
 }
 uint32_t CAN_GetErrorStatus(void)
@@ -201,4 +227,31 @@ uint8_t CAN_GetTxErrorCount(void)
 uint8_t CAN_GetRxErrorCount(void)
 {
     return (uint8_t)((CAN0->ECR >> 8) & 0xFFu);
+}
+
+void CAN_GetErrorInfo(CAN_ErrorInfo_t *error)
+{
+    uint32_t ecr = CAN0->ECR;
+    uint32_t esr = CAN0->ESR1;
+
+    error->tec = ecr & 0xFFu;
+    error->rec = (ecr >> 8) & 0xFFu;
+
+    error->bus_state = (esr >> 4) & 0x03u;
+
+    error->ack_error =
+        (esr & CAN_ESR1_ACKERR_MASK) != 0u;
+
+    error->bit_error =
+        (esr & (CAN_ESR1_BIT0ERR_MASK |
+                CAN_ESR1_BIT1ERR_MASK)) != 0u;
+
+    error->crc_error =
+        (esr & CAN_ESR1_CRCERR_MASK) != 0u;
+
+    error->form_error =
+        (esr & CAN_ESR1_FRMERR_MASK) != 0u;
+
+    error->stuff_error =
+        (esr & CAN_ESR1_STFERR_MASK) != 0u;
 }

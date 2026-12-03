@@ -10,6 +10,7 @@ typedef struct
     uint8_t  data[8];
 } CAN_Message_t;
 
+
 typedef enum
 {
     CAN_OK,
@@ -23,6 +24,20 @@ typedef enum
     CAN_MODE_NORMAL,
     CAN_MODE_LOOPBACK
 } CAN_Mode_t;
+
+typedef struct
+{
+    uint8_t tec;
+    uint8_t rec;
+    uint8_t bus_state;
+    uint8_t ack_error;
+    uint8_t bit_error;
+    uint8_t crc_error;
+    uint8_t form_error;
+    uint8_t stuff_error;
+} CAN_ErrorInfo_t;
+
+void CAN_GetErrorInfo(CAN_ErrorInfo_t *error);
 
 CAN_Status_t CAN_Init(CAN_Mode_t mode);
 CAN_Status_t CAN_Send(const CAN_Message_t *msg);

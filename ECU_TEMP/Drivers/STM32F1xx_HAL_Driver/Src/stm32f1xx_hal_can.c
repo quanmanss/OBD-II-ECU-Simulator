@@ -1578,7 +1578,7 @@ HAL_StatusTypeDef HAL_CAN_GetRxMessage(CAN_HandleTypeDef *hcan, uint32_t RxFifo,
   * @retval Number of messages available in Rx FIFO.
   */
 uint32_t HAL_CAN_GetRxFifoFillLevel(const CAN_HandleTypeDef *hcan, uint32_t RxFifo)
-	{
+{
   uint32_t filllevel = 0U;
   HAL_CAN_StateTypeDef state = hcan->State;
 
