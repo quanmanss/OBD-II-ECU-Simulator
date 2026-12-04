@@ -11,6 +11,11 @@
 #define DTC_CAN_BUS_ERROR       0xC001u
 #define DTC_CAN_BUS_OFF         0xC073u
 
+/* Bổ sung vào dtc.h */
+#define DTC_TEMP_SENSOR_FAULT   0x0115u   /* P0115: Lỗi cảm biến nhiệt độ (Slave 2) */
+#define DTC_POT_OPEN            0x0122u   /* P0122: Lỗi biến trở ga thấp/hở (Slave 1) */
+#define DTC_MOTOR_STALL         0x0300u   /* P0300: Kẹt trục động cơ / mất xung (Slave 1) */
+
 #define DTC_OVERTEMP            0x0217u
 #define DTC_TEMP_LOW_INPUT      0x0117u
 #define DTC_TEMP_HIGH_INPUT     0x0118u

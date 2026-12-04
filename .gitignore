@@ -3,6 +3,7 @@ Debug/
 Debug_FLASH/
 Debug_RAM/
 Release/
+Release_FLASH/
 
 # Build files
 *.o
