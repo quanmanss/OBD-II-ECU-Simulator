@@ -1,11 +1,13 @@
 #include "can_driver.h"
 #include "S32K144.h"
+
 #include "can_matrix.h"
 
 
 #define TX_MB       0u
-#define RX_MB_FIRST    1u
-#define RX_MB_LAST     4u
+
+#define RX_MB_FIRST     1u
+#define RX_MB_LAST      (RX_MB_FIRST + (sizeof(rx_ids) / sizeof(rx_ids[0])) - 1u)
 #define MB_WORDS    4u
 #define TIMEOUT     1000000u
 
@@ -25,7 +27,7 @@ static const uint32_t rx_ids[] =
 		ID_ENGINE_ERROR,   // MB3 - 0x081
 		ID_TEMP_ERROR      // MB4 - 0x082
 };
-/* Chờ bit trong MCR đạt trạng thái mong muốn */
+
 static int WaitMCR(uint32_t mask, int set)
 {
     uint32_t t = TIMEOUT;
@@ -56,9 +58,7 @@ CAN_Status_t CAN_Init(CAN_Mode_t mode)
     /* 4. Chọn clock source rồi bật module */
     CAN0->MCR |= CAN_MCR_MDIS_MASK;  // disable ngoại vi
     CAN0->CTRL1 &= ~CAN_CTRL1_CLKSRC_MASK;      /* chọn nguồn clock, 0 = SOSCDIV2 */
-    CAN0->MCR &= ~CAN_MCR_MDIS_MASK; // enable ngoại vi
-    // Vì FlexCAN yêu cầu chọn nguồn clock
-    // khi module đang ở trạng thái Disable
+    CAN0->MCR &= ~CAN_MCR_MDIS_MASK;
 
     if (!WaitMCR(CAN_MCR_FRZACK_MASK, 1))
         return CAN_TIMEOUT;
@@ -139,9 +139,8 @@ CAN_Status_t CAN_Send(const CAN_Message_t *msg)
     {
         if (i < 4u) d0 |= (uint32_t)msg->data[i] << (24u - 8u * i);
         else        d1 |= (uint32_t)msg->data[i] << (24u - 8u * (i - 4u));
-    }  // chuyển từ 8byte sang 2 biến 32 bit ghi vào MB
+    }
 
-    /* Đảm bảo MB inactive, xoá cờ cũ */
     MB_CS(TX_MB) = (CODE_TX_INACT << 24);
     CAN0->IFLAG1 = (1UL << TX_MB);
 

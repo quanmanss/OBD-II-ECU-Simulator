@@ -1,28 +1,24 @@
-#ifndef CAN_MATRIX_H
-#define CAN_MATRIX_H
+#ifndef CAN_MATRIX_H_
+#define CAN_MATRIX_H_
 
-/* Error messages */
-#define ID_TESTER_ERROR      0x080u
-#define ID_ENGINE_ERROR      0x081u
-#define ID_TEMP_ERROR        0x082u
+/* CAN IDs bản tin báo lỗi chủ động */
+#define ID_TESTER_ERROR         0x080u
+#define ID_ENGINE_ERROR         0x081u
+#define ID_TEMP_ERROR           0x082u
 
-/* OBD-II Functional Request */
-#define ID_OBD_REQUEST       0x7DFu
+/* CAN IDs bản tin OBD-II (ISO 15765-4) */
+#define ID_OBD_FUNC_REQ         0x7DFu
+#define ID_OBD_REQ_ENGINE       0x7E0u
+#define ID_OBD_REQ_TEMP         0x7E1u
+#define ID_OBD_RES_ENGINE       0x7E8u
+#define ID_OBD_RES_TEMP         0x7E9u
 
-/* OBD-II Physical Request */
-#define ID_OBD_REQ_ENGINE    0x7E0u
-#define ID_OBD_REQ_TEMP      0x7E1u
+/* Trạng thái lỗi (Byte 1 của 0x081 / 0x082) */
+#define ERROR_INACTIVE          0u
+#define ERROR_ACTIVE            1u
 
-/* OBD-II Response */
-#define ID_OBD_RES_ENGINE    0x7E8u
-#define ID_OBD_RES_TEMP      0x7E9u
+/* Mã DTC chuẩn cho Slave 2 (ECU_TEMP) khớp với dtc.h của S32_master */
+#define DTC_SENSOR_FAULT        0x0115u  /* P0115: Lỗi cảm biến BME680 */
+#define DTC_OVERHEAT            0x0217u  /* P0217: Quá nhiệt độ */
 
-/* Error status */
-#define ERROR_INACTIVE      0x00u
-#define ERROR_ACTIVE        0x01u
-
-/* DTC codes */
-#define DTC_SENSOR_FAULT    0x0115u
-#define DTC_OVERHEAT        0x0217u
-
-#endif
+#endif /* CAN_MATRIX_H_ */
