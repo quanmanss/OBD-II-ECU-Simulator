@@ -7,6 +7,7 @@ volatile int16_t  coolant_temp    = 0;
 
 volatile uint8_t  engine_mil      = 0;   /* Thêm: Trạng thái đèn MIL từ PID 0x01 */
 volatile uint8_t  temp_mil        = 0;
+volatile uint8_t  tft_mil         = 0;   /* Thêm: Trạng thái đèn MIL của Slave 3 (TFT) */
 
 volatile uint32_t mode01_count    = 0;
 volatile uint32_t mode03_count    = 0;
@@ -24,6 +25,10 @@ volatile uint16_t engine_dtc_code2 = 0;  /* Thêm: Mã DTC thứ 2 khi Slave 1 c
 volatile uint8_t  temp_dtc_count   = 0;
 volatile uint16_t temp_dtc_code    = 0;
 volatile uint16_t temp_dtc_code2   = 0;  /* Thêm: Mã DTC thứ 2 khi Slave 2 có >= 2 lỗi */
+
+volatile uint8_t  tft_dtc_count    = 0;
+volatile uint16_t tft_dtc_code     = 0;
+volatile uint16_t tft_dtc_code2    = 0;  /* Thêm: Mã DTC của Slave 3 (ECU TFT) */
 
 /* Tạo request OBD-II */
 void OBD_CreateRequest(CAN_Message_t *tx,
@@ -53,7 +58,8 @@ uint8_t OBD_ProcessResponse(const CAN_Message_t *rx)
         return 0;
 
     if (rx->id != ID_OBD_RES_ENGINE &&
-        rx->id != ID_OBD_RES_TEMP)
+        rx->id != ID_OBD_RES_TEMP &&
+        rx->id != ID_OBD_RES_TFT)
         return 0;
 
     uint8_t length = rx->data[0];
@@ -85,10 +91,15 @@ uint8_t OBD_ProcessResponse(const CAN_Message_t *rx)
                         engine_mil       = (rx->data[3] & 0x80u) ? 1u : 0u;
                         engine_dtc_count = (uint8_t)(rx->data[3] & 0x7Fu);
                     }
-                    else
+                    else if (rx->id == ID_OBD_RES_TEMP)
                     {
                         temp_mil       = (rx->data[3] & 0x80u) ? 1u : 0u;
                         temp_dtc_count = (uint8_t)(rx->data[3] & 0x7Fu);
+                    }
+                    else
+                    {
+                        tft_mil       = (rx->data[3] & 0x80u) ? 1u : 0u;
+                        tft_dtc_count = (uint8_t)(rx->data[3] & 0x7Fu);
                     }
                     break;
 
@@ -149,12 +160,19 @@ uint8_t OBD_ProcessResponse(const CAN_Message_t *rx)
                 engine_dtc_code2 = code2;
                 engine_mil       = (count > 0u) ? 1u : 0u;
             }
-            else
+            else if (rx->id == ID_OBD_RES_TEMP)
             {
                 temp_dtc_count = count;
                 temp_dtc_code  = code1;
                 temp_dtc_code2 = code2;
                 temp_mil       = (count > 0u) ? 1u : 0u;
+            }
+            else
+            {
+                tft_dtc_count = count;
+                tft_dtc_code  = code1;
+                tft_dtc_code2 = code2;
+                tft_mil       = (count > 0u) ? 1u : 0u;
             }
 
             mode03_count++;
@@ -173,12 +191,19 @@ uint8_t OBD_ProcessResponse(const CAN_Message_t *rx)
                 engine_dtc_code2 = 0u;
                 engine_mil       = 0u;
             }
-            else
+            else if (rx->id == ID_OBD_RES_TEMP)
             {
                 temp_dtc_count = 0u;
                 temp_dtc_code  = 0u;
                 temp_dtc_code2 = 0u;
                 temp_mil       = 0u;
+            }
+            else
+            {
+                tft_dtc_count = 0u;
+                tft_dtc_code  = 0u;
+                tft_dtc_code2 = 0u;
+                tft_mil       = 0u;
             }
 
             mode04_count++;

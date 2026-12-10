@@ -29,16 +29,19 @@ volatile uint8_t  rec;
 volatile uint8_t  auto_poll        = 1;
 volatile uint8_t  request          = 0;
 
-/* Dữ liệu bổ sung & mã lỗi chủ động từ 0x081 / 0x082 */
+/* Dữ liệu bổ sung & mã lỗi chủ động từ 0x081 / 0x082 / 0x083 */
 volatile uint8_t  eng_throttle_pct = 0;  /* PID 0x11 từ Slave 1 (0..100%) */
 volatile uint8_t  eng_err_code     = 0;  /* Byte 0 của 0x081 */
 volatile uint16_t eng_err_dtc      = 0;  /* Byte 2..3 của 0x081 (vd 0x0219 = P0219) */
 volatile uint8_t  tmp_err_code     = 0;  /* Byte 0 của 0x082 */
 volatile uint16_t tmp_err_dtc      = 0;  /* Byte 2..3 của 0x082 (vd 0x0217 = P0217) */
+volatile uint8_t  tft_err_code     = 0;  /* Byte 0 của 0x083 (Slave 3 - ECU TFT) */
+volatile uint16_t tft_err_dtc      = 0;  /* Byte 2..3 của 0x083 (vd 0x9001 = B1001) */
 
-/* Kéo sẵn Mode 03 từ cả 2 Slave ngay khi Master khởi động để không sót lỗi có sẵn */
+/* Kéo sẵn Mode 03 từ các Slave ngay khi Master khởi động để không sót lỗi có sẵn */
 static uint8_t need_dtc_eng = 1;
 static uint8_t need_dtc_tmp = 1;
+static uint8_t need_dtc_tft = 1;
 
 CAN_ErrorInfo_t can_error;
 
@@ -81,6 +84,11 @@ int main(void)
                     need_dtc_tmp = 0u;
                     request      = 4u;   /* Tự kéo DTC từ Temp khi vừa nhận 0x082 */
                 }
+                else if (need_dtc_tft != 0u)
+                {
+                    need_dtc_tft = 0u;
+                    request      = 8u;   /* Tự kéo DTC từ TFT (Slave 3) khi vừa nhận 0x083 */
+                }
                 else
                 {
                     /* Xoay vòng 3 gói x 70 ms = ~210 ms/chu kỳ khớp tài liệu */
@@ -88,7 +96,7 @@ int main(void)
                     request   = seq[poll_slot];
                     poll_slot = (uint8_t)((poll_slot + 1u) % 3u);
 
-                    /* Mỗi ~1.5 giây tự đồng bộ Mode 03 từ 2 Slave (phòng lỡ gói 0x081/0x082) */
+                    /* Mỗi ~1.5 giây tự đồng bộ Mode 03 từ 3 Slave (phòng lỡ gói 0x081/0x082/0x083) */
                     if (poll_slot == 0u)
                     {
                         if (++dtc_sync_cnt >= 7u)
@@ -96,6 +104,7 @@ int main(void)
                             dtc_sync_cnt = 0u;
                             need_dtc_eng = 1u;
                             need_dtc_tmp = 1u;
+                            need_dtc_tft = 1u;
                         }
                     }
                 }
@@ -137,6 +146,14 @@ int main(void)
                     OBD_CreateRequest(&tx, ID_OBD_REQ_ENGINE, 0x01u, 0x11u);
                     break;
 
+                case 8u: /* Đọc DTC TFT Slave 3 (Mode 03) */
+                    OBD_CreateRequest(&tx, ID_OBD_REQ_TFT, 0x03u, 0x00u);
+                    break;
+
+                case 9u: /* Xóa DTC TFT Slave 3 (Mode 04) */
+                    OBD_CreateRequest(&tx, ID_OBD_REQ_TFT, 0x04u, 0x00u);
+                    break;
+
                 default:
                     valid = 0u;
                     break;
@@ -154,8 +171,8 @@ int main(void)
             request = 0u;
         }
 
-        /* 3. Đọc hết các Mailbox đang có tin (tối đa 4 frame / vòng lặp) */
-        for (uint8_t i = 0u; i < 4u; i++)
+        /* 3. Đọc hết các Mailbox đang có tin (tối đa 6 frame / vòng lặp) */
+        for (uint8_t i = 0u; i < 6u; i++)
         {
             rx_status = CAN_Receive(&rx);
             if (rx_status != CAN_OK)
@@ -163,7 +180,9 @@ int main(void)
 
             rx_count++;
 
-            if (rx.id == ID_OBD_RES_ENGINE || rx.id == ID_OBD_RES_TEMP)
+            if (rx.id == ID_OBD_RES_ENGINE ||
+                rx.id == ID_OBD_RES_TEMP ||
+                rx.id == ID_OBD_RES_TFT)
             {
                 if (OBD_ProcessResponse(&rx))
                     PTD->PTOR = (1u << 15);
@@ -198,6 +217,21 @@ int main(void)
                 {
                     tmp_err_code = 0u;
                     tmp_err_dtc  = 0u;
+                }
+            }
+            else if (rx.id == ID_TFT_ERROR)
+            {
+                /* Bản tin lỗi chủ động 0x083 (Slave 3 - ECU TFT): data[0]=ErrCode, data[1]=Status, data[2..3]=DTC */
+                if (rx.data[1] != 0u)
+                {
+                    tft_err_code = rx.data[0];
+                    tft_err_dtc  = (uint16_t)(((uint16_t)rx.data[2] << 8) | rx.data[3]);
+                    need_dtc_tft = 1u;
+                }
+                else
+                {
+                    tft_err_code = 0u;
+                    tft_err_dtc  = 0u;
                 }
             }
         }

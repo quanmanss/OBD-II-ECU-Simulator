@@ -7,13 +7,16 @@
 #define CANID_TESTER_ERROR      0x080u
 #define CANID_ENGINE_ERROR      0x081u
 #define CANID_TEMP_ERROR        0x082u
+#define CANID_TFT_ERROR         0x083u
 
 /* CAN IDs bản tin OBD-II (ISO 15765-4) */
 #define CANID_OBD_FUNC_REQ      0x7DFu
 #define CANID_OBD_REQ_ENGINE    0x7E0u
 #define CANID_OBD_REQ_TEMP      0x7E1u
+#define CANID_OBD_REQ_TFT       0x7E2u
 #define CANID_OBD_RES_ENGINE    0x7E8u
 #define CANID_OBD_RES_TEMP      0x7E9u
+#define CANID_OBD_RES_TFT       0x7EAu
 
 /* Mã ErrorCode cho bản tin 0x081 ENGINE_ERROR (khớp bảng Docs) */
 #define ENG_ERR_POT_OPEN        0x01u   /* DTC P0122 (0x0122) */
