@@ -1,6 +1,6 @@
 # OBD-II ECU Simulator over CAN Bus
 
-## 1. Tổng quan dự án
+## 1. Tổng quan
 
 Xây dựng hệ thống giả lập mạng ECU ô tô hỗ trợ giao thức chẩn đoán **OBD-II (ISO 15765-4)** trên mạng **CAN 500 kbps**, sử dụng **1 Master (NXP S32K144)** và **3 Slave (STM32F103C8T6)**.
 
@@ -158,4 +158,50 @@ Chi tiết từng bước cấu hình `Expressions` và đầy đủ kịch bả
 
 Đã hoàn thành đầy đủ 4 ECU trên mạng CAN 500 kbps (Master S32K144, Slave 1 Engine, Slave 2 Temp, Slave 3 HMI TFT cảm ứng) cùng chuẩn hóa CAN Matrix, báo lỗi chủ động và chẩn đoán OBD-II đa mã lỗi.
 
-Dự án phục vụ mục đích nghiên cứu và học tập, chưa phải hệ thống ECU đạt chứng nhận tiêu chuẩn Automotive.
+Các kết quả dưới đây là kỳ vọng theo thiết kế, chưa phải biên bản kiểm thử thực tế.
+
+| ID | Thao tác | Kết quả mong đợi |
+|---|---|---|
+| TC01 | Bật auto_poll | RPM, throttle, nhiệt độ cập nhật |
+| TC02 | Thay đổi biến trở | PWM và throttle thay đổi, RPM phản ánh encoder |
+| TC03 | Bật sim_fault_pot_open | 0x081 Active, DTC P0122 |
+| TC04 | Bật sim_fault_enc_lost | 0x081 Active, DTC P0335 |
+| TC05 | Bật sim_fault_misfire | 0x081 Active, DTC P0300 |
+| TC06 | Giả lập RPM vượt ngưỡng | DTC P0219 |
+| TC07 | Rút cảm biến BME680 | sensor_ok=0, DTC P0115, 0x082 Active |
+| TC08 | Truy vấn nhiệt độ khi lỗi | NRC 0x22 |
+| TC09 | Cắm lại cảm biến | Thử khởi tạo lại, hết lỗi nếu đọc thành công |
+| TC10 | Giả lập nhiệt độ >35°C | DTC P0217 |
+| TC11 | Đọc Mode 03 | Nhận DTC đã lưu |
+| TC12 | Xóa Mode 04 | Nhận 0x44; kiểm tra DTC sau khi lỗi hết |
+| TC13 | Hai ECU cùng báo lỗi | Tester phân biệt ID và DTC |
+| TC14 | Gửi ID ngoài filter S32 | Không nhận vào mailbox đã cấu hình |
+| TC15 | Rút một ECU | Kiểm tra mất response; timeout riêng ECU chưa triển khai |
+| TC16 | Ngắt toàn bộ node nhận | Theo dõi TEC/ESR, tx_fail |
+| TC17 | Kết nối lại bus | Đánh giá khả năng phục hồi |
+| TC18 | Chạy liên tục | Đo tỷ lệ truyền nhận và thời gian đáp ứng |
+
+Ưu tiên giả lập lỗi qua debug thay vì cố tình gây hư hại phần cứng.
+
+## 9. Cấu trúc mã nguồn
+
+| Đường dẫn | Vai trò |
+|---|---|
+| S32_master/src/can_driver.c | Driver FlexCAN mức thanh ghi |
+| S32_master/src/obd.c | Tạo request, giải mã response |
+| S32_master/src/main.c | Polling, xử lý CAN và giám sát lỗi |
+| ECU_ENGINE/Core/Src/can_driver.c | CAN Driver Engine |
+| ECU_ENGINE/Core/Src/engine_com.c | OBD-II và báo lỗi Engine |
+| ECU_ENGINE/Core/Src/engine_sim.c | ADC, PWM, encoder và DTC |
+| ECU_TEMP/Core/Src/main.c | BME680, CAN, OBD-II và DTC Temp |
+
+## 10. Hạn chế và hướng phát triển
+
+- Chỉ hỗ trợ OBD-II Single Frame, chưa có ISO-TP Multi Frame đầy đủ.
+- Engine có thể lưu nhiều DTC hơn số lượng trả về trong một response; Temp chỉ lưu một DTC.
+- Chưa có xác thực nguồn gửi, mã hóa, khóa bí mật hoặc chống replay. CAN ID filtering không phải authentication.
+- Chưa có timeout response riêng từng ECU; cần tránh hiển thị dữ liệu cũ như dữ liệu mới.
+- Cần đồng bộ tên header `Can_matrix.h` và include `can_matrix.h` để tránh lỗi trên hệ thống phân biệt hoa thường.
+- Tiếp theo: kiểm thử tích hợp, đo latency và tỷ lệ truyền nhận, hoàn thiện giám sát lỗi/phục hồi CAN, sau đó xây dựng giao diện hiển thị.
+
+**Trạng thái:** Under Development — các mục đã đánh dấu phản ánh chức năng có trong mã nguồn, không đồng nghĩa đã được xác nhận bằng kiểm thử phần cứng. Dự án phục vụ học tập, chưa đạt chứng nhận Automotive.
