@@ -12,6 +12,7 @@ extern volatile int16_t  coolant_temp;
 
 extern volatile uint8_t  engine_mil;
 extern volatile uint8_t  temp_mil;
+extern volatile uint8_t  tft_mil;
 
 /* Bộ đếm & trạng thái phản hồi */
 extern volatile uint32_t mode01_count;
@@ -31,6 +32,10 @@ extern volatile uint16_t engine_dtc_code2;
 extern volatile uint8_t  temp_dtc_count;
 extern volatile uint16_t temp_dtc_code;
 extern volatile uint16_t temp_dtc_code2;
+
+extern volatile uint8_t  tft_dtc_count;
+extern volatile uint16_t tft_dtc_code;
+extern volatile uint16_t tft_dtc_code2;
 
 void    OBD_CreateRequest(CAN_Message_t *tx,
                           uint32_t id,

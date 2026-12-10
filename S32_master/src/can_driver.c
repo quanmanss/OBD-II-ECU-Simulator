@@ -24,8 +24,10 @@ static const uint32_t rx_ids[] =
 {
 		ID_OBD_RES_ENGINE,  // MB1 - 0x7E8
 		ID_OBD_RES_TEMP,    // MB2 - 0x7E9
-		ID_ENGINE_ERROR,   // MB3 - 0x081
-		ID_TEMP_ERROR      // MB4 - 0x082
+		ID_ENGINE_ERROR,    // MB3 - 0x081
+		ID_TEMP_ERROR,      // MB4 - 0x082
+		ID_OBD_RES_TFT,     // MB5 - 0x7EA
+		ID_TFT_ERROR        // MB6 - 0x083
 };
 
 static int WaitMCR(uint32_t mask, int set)

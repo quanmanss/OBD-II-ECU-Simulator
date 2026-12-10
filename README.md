@@ -2,176 +2,161 @@
 
 ## 1. Tổng quan
 
-Hệ thống giả lập chẩn đoán ECU ô tô sử dụng S32K144 và hai STM32F103, giao tiếp CAN 2.0A (11-bit ID, 500 kbps). Mục tiêu là phát triển CAN Driver mức thanh ghi, mô phỏng dữ liệu động cơ, quản lý DTC và đánh giá độ tin cậy truyền thông.
+Xây dựng hệ thống giả lập mạng ECU ô tô hỗ trợ giao thức chẩn đoán **OBD-II (ISO 15765-4)** trên mạng **CAN 500 kbps**, sử dụng **1 Master (NXP S32K144)** và **3 Slave (STM32F103C8T6)**.
 
-## 2. Kiến trúc
+Dự án tập trung vào:
+- Phát triển CAN Driver mức thanh ghi (Register-level FlexCAN0 trên S32K144).
+- Giao tiếp đa ECU qua chuẩn OBD-II (Mode 01, 03, 04, NRC 0x7F) kết hợp báo lỗi chủ động (Event-driven).
+- Quản lý mã lỗi chẩn đoán chuẩn SAE J2012 (`P`, `B`, `U` codes).
+- Hiển thị Live Data và chẩn đoán cảm ứng thời gian thực trên màn hình **TFT ILI9341 240×320 + XPT2046**.
 
-```mermaid
-flowchart TD
-    T[S32K144 - OBD Tester] <--> C[CAN Bus 500 kbps]
-    C <--> E[STM32 - ECU Engine]
-    C <--> H[STM32 - ECU Temp]
-    P[Biến trở ADC] --> E
-    E --> M[PWM - L9110S - Motor DC]
-    M --> N[Encoder 20 xung/vòng]
-    N --> E
-    B[BME680 - I2C] --> H
-```
+> Xem hướng dẫn cấu hình Debug, thêm biến vào cửa sổ `Expressions` và kịch bản kiểm thử chi tiết tại [DEBUG_GUIDE.md](DEBUG_GUIDE.md).
 
-- Request/Response: Tester truy vấn dữ liệu và DTC theo OBD-II.
-- Event-driven: ECU chủ động báo thay đổi trạng thái lỗi.
-- Periodic polling: Tester tự động cập nhật dữ liệu và đồng bộ DTC.
+---
+
+## 2. Kiến trúc hệ thống (4 Node – CAN 500 kbps)
+
+| Node | Thiết bị | Thư mục | Chức năng & Ngoại vi chính |
+|---|---|---|---|
+| **Master** | NXP S32K144EVB | `S32_master` | OBD-II Tester: FlexCAN0 mức thanh ghi (`PTE4/PTE5`), Auto-poll định kỳ (~210 ms), tự đồng bộ Mode 03, nhận báo lỗi chủ động từ 3 Slave và giám sát lỗi CAN (`TEC/REC/ESR`) |
+| **Slave 1** | STM32F103C8T6 | `ECU_ENGINE` | ECU Động cơ: biến trở ga (`PA1` ADC1) → PWM 1 kHz sang cầu H L9110S (`TIM2_CH1`) → đọc RPM từ encoder quang 20 khe (`PB6` EXTI), chẩn đoán 4 lỗi động cơ |
+| **Slave 2** | STM32F103C8T6 | `ECU_TEMP` | ECU Nhiệt độ: đọc BME680 qua `I2C1` (`0x76`), tự phục hồi khi cắm lại cảm biến, phát hiện mất cảm biến & quá nhiệt |
+| **Slave 3** | STM32F103C8T6 | `ECU_TFT` | ECU HMI / Cluster Display: TFT `ILI9341` `240×320` + cảm ứng `XPT2046` (`SPI1`), CAN1 (`PA11/PA12`); lắng nghe bus hiển thị Live Data & Diagnostics, bấm `CLEAR DTC` gửi Mode 04 thật, đồng thời là ECU chuẩn OBD-II (`0x7E2`/`0x7EA`, `0x083`) |
+
+Hệ thống sử dụng hai cơ chế giao tiếp song song:
+- **Request/Response (OBD-II):** Master gửi truy vấn Mode 01/03/04 và các Slave trả về dữ liệu tương ứng.
+- **Event-driven:** Các Slave chủ động phát bản tin lỗi ưu tiên cao (`0x081`, `0x082`, `0x083`) ngay khi trạng thái lỗi thay đổi (`Active`/`Inactive`).
+
+### Thông số Bit Timing CAN (500 kbps)
+- **S32K144 (FlexCAN0):** `SOSCDIV2 = 8 MHz`, `PRESDIV = 0`, `PROPSEG = 6`, `PSEG1 = 3`, `PSEG2 = 3`, `RJW = 3` → 16 TQ, Sample Point 75%.
+- **STM32F103 (bxCAN1 – Slave 1, 2, 3):** `PCLK1 = 36 MHz`, `Prescaler = 4`, `BS1 = 13 TQ`, `BS2 = 4 TQ`, `SJW = 1 TQ` → 18 TQ, Sample Point 77.8%, `AutoBusOff = ENABLE`.
+- **Phân bổ Message Buffer trên S32K144 (Individual Mask `0x7FF`):** `MB0 = TX`, `MB1 = 0x7E8`, `MB2 = 0x7E9`, `MB3 = 0x081`, `MB4 = 0x082`, `MB5 = 0x7EA`, `MB6 = 0x083`.
+
+---
 
 ## 3. CAN Matrix
 
-| CAN ID | Message | TX | RX |
-|---|---|---|---|
-| 0x080 | TESTER_ERROR (dự kiến) | Tester | All |
-| 0x081 | ENGINE_ERROR | Engine | Tester |
-| 0x082 | TEMP_ERROR | Temp | Tester |
-| 0x7DF | OBD_FUNCTIONAL_REQ | Tester | All ECU |
-| 0x7E0 | OBD_REQ_ENGINE | Tester | Engine |
-| 0x7E1 | OBD_REQ_TEMP | Tester | Temp |
-| 0x7E8 | OBD_RES_ENGINE | Engine | Tester |
-| 0x7E9 | OBD_RES_TEMP | Temp | Tester |
+### Bản tin báo lỗi chủ động (Event-driven)
 
-### Bản tin báo lỗi nội bộ 0x081 / 0x082
-
-| Byte | Nội dung |
-|---|---|
-| 0 | ErrorCode |
-| 1 | Status: 1 = Active, 0 = Inactive |
-| 2 | DTC High Byte |
-| 3 | DTC Low Byte |
-| 4–7 | Reserved |
-
-Đây là định dạng riêng của nhóm, không phải bản tin OBD-II chuẩn.
-
-### Mailbox S32K144
-
-| MB | Vai trò | ID |
-|---|---|---|
-| 0 | TX | Theo request |
-| 1 | RX | 0x7E8 |
-| 2 | RX | 0x7E9 |
-| 3 | RX | 0x081 |
-| 4 | RX | 0x082 |
-
-S32 sử dụng Individual Acceptance Mask 0x7FF cho ID chuẩn. Engine lọc 0x7DF/0x7E0 bằng phần cứng; Temp dùng filter accept-all và kiểm tra ID bằng phần mềm.
-
-## 4. Chức năng OBD-II
-
-| Mode | PID | Chức năng | ECU | Tester |
+| CAN ID | Message | TX | RX | DLC |
 |---|---|---|---|---|
-| 01 | 00 | Supported PIDs | Cả hai | Kiểm tra response |
-| 01 | 01 | MIL và số DTC | Cả hai | Giải mã |
-| 01 | 05 | Nhiệt độ | Temp | Giải mã, polling |
-| 01 | 0C | RPM | Engine | Giải mã, polling |
-| 01 | 0D | Tốc độ xe giả lập | Engine | Chưa giải mã |
-| 01 | 11 | Vị trí bướm ga giả lập | Engine | Giải mã, polling |
-| 03 | — | Đọc DTC đã lưu | Cả hai | Giải mã |
-| 04 | — | Xóa DTC | Cả hai | Giải mã |
+| `0x080` | `ID_TESTER_ERROR` | S32K144 Master | All | 8 |
+| `0x081` | `ID_ENGINE_ERROR` | Slave 1 (`ECU_ENGINE`) | Master, Slave 3 | 8 |
+| `0x082` | `ID_TEMP_ERROR` | Slave 2 (`ECU_TEMP`) | Master, Slave 3 | 8 |
+| `0x083` | `ID_TFT_ERROR` | Slave 3 (`ECU_TFT`) | Master | 8 |
 
-Ví dụ khung CAN (hex, DLC = 8):
+### Bản tin OBD-II (ISO 15765-4)
 
-| Chức năng | ID | Data |
+| CAN ID | Message | TX | RX | DLC |
+|---|---|---|---|---|
+| `0x7DF` | `ID_OBD_FUNC_REQ` | S32K144 Master | All Slaves | 8 |
+| `0x7E0` | `ID_OBD_REQ_ENGINE` | Master / Slave 3 (Mode 04) | Slave 1 (`ECU_ENGINE`) | 8 |
+| `0x7E1` | `ID_OBD_REQ_TEMP` | Master / Slave 3 (Mode 04) | Slave 2 (`ECU_TEMP`) | 8 |
+| `0x7E2` | `ID_OBD_REQ_TFT` | S32K144 Master | Slave 3 (`ECU_TFT`) | 8 |
+| `0x7E8` | `ID_OBD_RES_ENGINE` | Slave 1 (`ECU_ENGINE`) | Master, Slave 3 | 8 |
+| `0x7E9` | `ID_OBD_RES_TEMP` | Slave 2 (`ECU_TEMP`) | Master, Slave 3 | 8 |
+| `0x7EA` | `ID_OBD_RES_TFT` | Slave 3 (`ECU_TFT`) | Master | 8 |
+
+### Cấu trúc Payload bản tin báo lỗi chủ động (`0x081` / `0x082` / `0x083`)
+
+| Byte | Nội dung | Giá trị |
 |---|---|---|
-| Đọc nhiệt độ | 7E1 | 02 01 05 00 00 00 00 00 |
-| Phản hồi 25°C | 7E9 | 03 41 05 41 00 00 00 00 |
-| Đọc RPM | 7E0 | 02 01 0C 00 00 00 00 00 |
-| Phản hồi 1000 RPM | 7E8 | 04 41 0C 0F A0 00 00 00 |
-| Đọc DTC Temp | 7E1 | 01 03 00 00 00 00 00 00 |
-| Một DTC P0115 | 7E9 | 04 43 01 01 15 00 00 00 |
-| Xóa DTC Temp | 7E1 | 01 04 00 00 00 00 00 00 |
-| Xác nhận xóa | 7E9 | 01 44 00 00 00 00 00 00 |
+| Byte 0 | `ErrorCode` | Mã lỗi cục bộ của ECU (`0x01..0x05`) |
+| Byte 1 | `Status` | `0` – `ERROR_INACTIVE` (hết lỗi), `1` – `ERROR_ACTIVE` (đang lỗi) |
+| Byte 2 | `DTC High Byte` | Byte cao (MSB) của mã DTC 16-bit |
+| Byte 3 | `DTC Low Byte` | Byte thấp (LSB) của mã DTC 16-bit |
+| Byte 4–7 | `Reserved` | `0x00` |
 
-Công thức giải mã: RPM = (256A+B)/4; nhiệt độ = A−40; throttle = 100A/255.
+---
 
-Negative Response: `03 7F Mode NRC`, với NRC 0x11 (service không hỗ trợ), 0x13 (sai độ dài), 0x22 (điều kiện không phù hợp, ví dụ cảm biến Temp lỗi), 0x31 (PID không hỗ trợ). ECU trả NRC cho truy vấn physical, im lặng với truy vấn functional không hợp lệ.
+## 4. Các chức năng đã triển khai
 
-## 5. Tiến độ triển khai theo mã nguồn
+### Master – S32K144 (`S32_master`)
+- [x] Driver FlexCAN0 mức thanh ghi (500 kbps, Loopback & Normal Mode).
+- [x] Quản lý TX MB0 và 6 RX MB (`MB1..MB6`) với Individual Acceptance Mask (`0x7FF`).
+- [x] Giám sát `TEC`, `REC`, `ESR1` và trạng thái lỗi CAN.
+- [x] Tự động lập lịch `auto_poll` (~210 ms/chu kỳ) + tự đồng bộ Mode 03 từ cả 3 Slave.
+- [x] Tạo & giải mã OBD-II Mode `0x01` (PID `0x00`, `0x01`, `0x05`, `0x0C`, `0x11`), Mode `0x03` (tối đa 2 DTC/ECU), Mode `0x04`, và NRC `0x7F`.
+- [x] Tiếp nhận bản tin báo lỗi chủ động `0x081`, `0x082`, `0x083` và tự kéo Mode 03 ngay lập tức.
 
-### S32K144 – OBD Tester
+### Slave 1 – STM32F103 (`ECU_ENGINE`)
+- [x] Đọc biến trở ga (`PA1` ADC1) → xuất PWM 1 kHz (`TIM2_CH1`) điều khiển motor DC qua L9110S.
+- [x] Đếm xung encoder quang 20 khe (`PB6` EXTI), tính và lọc mượt RPM + tốc độ xe.
+- [x] Phản hồi OBD-II `0x7E8`: Mode 01 (PID `0x00`, `0x01`, `0x0C`, `0x0D`, `0x11`), Mode 03 (đa DTC), Mode 04, NRC `0x7F`.
+- [x] Phát hiện & lưu 4 lỗi (`P0122`, `P0335`, `P0300`, `P0219` với ngưỡng > 1350 RPM, vùng trễ < 1300 RPM).
+- [x] Chủ động phát bản tin `0x081` (`Active` / `Inactive`) khi trạng thái lỗi thay đổi.
 
-- [x] CAN Driver FlexCAN mức thanh ghi, Normal/Loopback, TX/RX mailbox và acceptance filtering.
-- [x] Tạo request, giải mã Mode 01/03/04, MIL, NRC.
-- [x] Phân biệt DTC của Engine và Temp; giải mã tối đa hai DTC trong Single Frame.
-- [x] Auto polling RPM, throttle, nhiệt độ: mỗi slot 70 ms, chu kỳ danh định 210 ms/thông số.
-- [x] Nhận báo lỗi 0x081/0x082 và ưu tiên đọc lại DTC khi nhận lỗi Active.
-- [x] Đồng bộ DTC lúc khởi động và sau mỗi 7 vòng polling (khoảng 1,5 giây danh định, có thể dài hơn do các slot bổ sung).
-- [x] Giám sát ESR, TEC, REC và trạng thái lỗi CAN.
-- [ ] Theo dõi timeout response riêng từng ECU và đánh dấu dữ liệu cũ/mất kết nối.
-- [ ] Hoàn thiện tương quan request/response, kiểm tra DLC của bản tin báo lỗi và quản lý nhiều lỗi Active đồng thời.
-- [ ] Phát TESTER_ERROR, kiểm thử phục hồi bus-off và giao diện hiển thị.
+### Slave 2 – STM32F103 (`ECU_TEMP`)
+- [x] Giao tiếp cảm biến BME680 qua `I2C1` (100 kHz), tự khởi tạo lại khi cắm lại dây cảm biến.
+- [x] Phản hồi OBD-II `0x7E9`: Mode 01 (PID `0x00`, `0x01`, `0x05`), Mode 03, Mode 04, NRC `0x22` khi cảm biến lỗi.
+- [x] Phát hiện mất cảm biến (`P0115`) và quá nhiệt > 35°C (`P0217`).
+- [x] Chủ động phát bản tin `0x082` (`Active` / `Inactive`).
 
-### STM32 – ECU Engine
+### Slave 3 – STM32F103 (`ECU_TFT`)
+- [x] Driver TFT `ILI9341` `240×320` (RGB `MADCTL = 0x20`) và cảm ứng `XPT2046` dùng chung `SPI1`.
+- [x] Màn hình **LIVE DATA**: đồng hồ vòng tua RPM, tốc độ, nhiệt độ cảm biến, và 4 ô trạng thái **`CAN | ECU1 | ECU2 | ECU3`**.
+- [x] Màn hình **DIAGNOSTICS**: giải mã tiếng Việt toàn bộ mã `P/B/U`, duyệt đa lỗi `< PREV` / `NEXT >` qua đủ 3 ECU, nút cảm ứng **`CLEAR DTC`** gửi lệnh Mode 04 thật qua CAN.
+- [x] Phản hồi OBD-II `0x7EA` (Mode 01/03/04, NRC `0x7F`) và chủ động phát `0x083` cho 5 lỗi của Slave 3 (`B1000`, `B1001`, `U0100`, `U0101`, `U0073`).
 
-- [x] ADC đọc biến trở, cập nhật PWM mỗi 20 ms; PWM 1 kHz điều khiển motor DC qua L9110S.
-- [x] Đếm xung encoder bằng ngắt ngoài PB6, tính RPM mỗi 200 ms và lọc làm mượt.
-- [x] Mode 01: PID 00/01/0C/0D/11; Mode 03/04.
-- [x] Lưu nhiều DTC trong RAM, tránh lưu trùng; trả tối đa hai DTC mỗi response.
-- [x] Giả lập lỗi biến trở, encoder, misfire; phát hiện motor không có xung khi ga ≥30% khoảng 1,6 giây và quá tốc độ trên 1350 RPM.
-- [x] Báo thay đổi trạng thái lỗi qua 0x081.
-- [ ] Kiểm thử thực tế toàn bộ kịch bản lỗi và tích hợp.
+---
 
-### STM32 – ECU Temp
+## 5. Quản lý mã lỗi DTC (Chuẩn SAE J2012)
 
-- [x] Đọc BME680 qua I2C, tự thử khởi tạo lại khi cảm biến mất kết nối.
-- [x] Mode 01: PID 00/01/05; Mode 03/04.
-- [x] Phát hiện lỗi cảm biến và quá nhiệt (ngưỡng demo hiện tại >35°C).
-- [x] Lưu một DTC trong RAM, báo thay đổi lỗi qua 0x082.
-- [x] NRC 0x22 khi truy vấn nhiệt độ mà cảm biến lỗi.
-- [ ] Mở rộng lưu nhiều DTC đồng thời và kiểm thử chuyển đổi giữa các lỗi.
+| ECU | CAN ID | `Byte 0` | Mã OBD-II | Hex 16-bit | Mô tả & Điều kiện kích hoạt |
+|---|---|---|---|---|---|
+| **Slave 1 (Engine)** | `0x081` | `0x01` | **P0122** | `0x0122` | Lỗi biến trở ga (`sim_fault_pot_open = 1`, tự ngắt PWM) |
+| **Slave 1 (Engine)** | `0x081` | `0x02` | **P0335** | `0x0335` | Mất tín hiệu encoder (`sim_fault_enc_lost = 1`) |
+| **Slave 1 (Engine)** | `0x081` | `0x03` | **P0300** | `0x0300` | Kẹt trục / mất xung (ga ≥ 30% & 0 xung trong 1.6s, hoặc `sim_fault_misfire = 1`) |
+| **Slave 1 (Engine)** | `0x081` | `0x04` | **P0219** | `0x0219` | Quá tốc độ (`RPM > 1350`, tắt cảnh báo khi `< 1300`) |
+| **Slave 2 (Temp)** | `0x082` | `0x01` | **P0115** | `0x0115` | Mất kết nối / lỗi cảm biến BME680 (`!sensor_ok`) |
+| **Slave 2 (Temp)** | `0x082` | `0x02` | **P0217** | `0x0217` | Quá nhiệt (`Temp > 35.0°C` – ngưỡng test an toàn) |
+| **Slave 3 (TFT)** | `0x083` | `0x01` | **B1000** | `0x9000` | Lỗi hiển thị màn hình TFT ILI9341 (`sim_fault_tft_display = 1`) |
+| **Slave 3 (TFT)** | `0x083` | `0x02` | **B1001** | `0x9001` | Lỗi / kẹt cảm ứng XPT2046 (giữ `TOUCH_IRQ` LOW > 5s, lỗi SPI 10 lần liên tiếp, hoặc `sim_fault_tft_touch = 1`) |
+| **Slave 3 (TFT)** | `0x083` | `0x03` | **U0100** | `0xC100` | Mất kết nối CAN với ECU 1 Engine (timeout ≥ 2.5s) |
+| **Slave 3 (TFT)** | `0x083` | `0x04` | **U0101** | `0xC101` | Mất kết nối CAN với ECU 2 Temp (timeout ≥ 2.5s) |
+| **Slave 3 (TFT)** | `0x083` | `0x05` | **U0073** | `0xC073` | Lỗi CAN Bus-Off (`CAN1->ESR & CAN_ESR_BOFF`) |
 
-## 6. DTC và chẩn đoán
+Phân biệt hai lớp trạng thái chuẩn OBD-II:
+- **Active Error (`0x081`/`0x082`/`0x083`):** Lỗi đang diễn ra thực tế; tự phát `ERROR_INACTIVE` khi hết lỗi vật lý.
+- **Stored DTC (Mode `0x03`):** Lịch sử mã lỗi lưu trong ECU; chỉ xóa khi Master hoặc nút `CLEAR DTC` trên TFT gửi Mode `0x04`.
 
-| ECU | ErrorCode | DTC | Ý nghĩa trong mô hình |
+---
+
+## 6. Điều khiển Debug nhanh trên S32K144
+
+Thay đổi biến `request` trong cửa sổ **Expressions** của S32 Design Studio (mặc định `auto_poll = 1`, lệnh nhập tay `request != 0` luôn được ưu tiên):
+
+| `request` | Chức năng | CAN ID | Biến quan sát chính |
 |---|---|---|---|
-| Engine | 01 | P0122 | Lỗi biến trở giả lập |
-| Engine | 02 | P0335 | Lỗi encoder giả lập |
-| Engine | 03 | P0300 | Motor stall/misfire giả lập |
-| Engine | 04 | P0219 | Quá tốc độ |
-| Temp | 01 | P0115 | Lỗi cảm biến |
-| Temp | 02 | P0217 | Quá nhiệt |
+| `1` | Đọc Engine RPM (Mode 01, PID `0x0C`) | `0x7E0` | `engine_rpm` |
+| `2` | Đọc nhiệt độ BME680 (Mode 01, PID `0x05`) | `0x7E1` | `coolant_temp` |
+| `3` | Đọc DTC Engine (Mode 03) | `0x7E0` | `engine_dtc_count`, `engine_dtc_code`, `engine_dtc_code2` |
+| `4` | Đọc DTC Temp (Mode 03) | `0x7E1` | `temp_dtc_count`, `temp_dtc_code` |
+| `5` | Xóa DTC Engine (Mode 04) | `0x7E0` | `clear_ok`, `mode04_count` |
+| `6` | Xóa DTC Temp (Mode 04) | `0x7E1` | `clear_ok`, `mode04_count` |
+| `7` | Đọc Throttle % (Mode 01, PID `0x11`) | `0x7E0` | `engine_throttle` |
+| `8` | Đọc DTC TFT – Slave 3 (Mode 03) | `0x7E2` | `tft_dtc_count`, `tft_dtc_code`, `tft_dtc_code2` |
+| `9` | Xóa DTC TFT – Slave 3 (Mode 04) | `0x7E2` | `clear_ok`, `mode04_count` |
 
-Các mã được dùng để mô phỏng chẩn đoán, không khẳng định tương đương hoàn toàn điều kiện lỗi trên xe thực.
+Chi tiết từng bước cấu hình `Expressions` và đầy đủ kịch bản test xem tại **[DEBUG_GUIDE.md](DEBUG_GUIDE.md)**.
 
-Phân biệt lỗi đang tồn tại (Active) và DTC đã lưu (Stored). DTC được lưu trong RAM, không bảo toàn qua reset. Mode 04 xóa DTC; trên Engine hiện còn reset các cờ giả lập lỗi. Lỗi vật lý còn tồn tại có thể được ghi nhận lại ở chu kỳ chẩn đoán tiếp theo.
+---
 
-## 7. Hướng dẫn chạy và debug
+## 7. Công nghệ sử dụng
 
-1. Mở `S32_master` bằng S32 Design Studio và hai project STM32 bằng STM32CubeIDE.
-2. Build, nạp firmware; sử dụng Normal Mode khi nối các board thật.
-3. Kết nối CAN qua transceiver, chung GND, termination 120 Ω ở hai đầu bus.
-4. Khởi động ba board và quan sát Expressions/Live Expressions.
+- Embedded C (Bare-metal Register-level & STM32 HAL).
+- NXP S32K144 (ARM Cortex-M4) – S32 Design Studio.
+- STM32F103C8T6 (ARM Cortex-M3) – STM32CubeIDE.
+- CAN Bus 500 kbps (FlexCAN0, bxCAN1), OBD-II (ISO 15765-4, SAE J2012).
+- I2C (BME680), SPI (TFT ILI9341 240×320, Touch XPT2046), ADC, PWM 1 kHz (L9110S), EXTI (Encoder 20 khe).
 
-### Tester
+---
 
-Mặc định `auto_poll = 1`. Đặt `auto_poll = 0` để kiểm thử thủ công, sau đó thay đổi `request`:
+## 8. Trạng thái dự án
 
-| request | Chức năng | Biến quan sát |
-|---|---|---|
-| 1 | Đọc RPM | engine_rpm |
-| 2 | Đọc nhiệt độ | coolant_temp |
-| 3 | Đọc DTC Engine | engine_dtc_count, engine_dtc_code, engine_dtc_code2 |
-| 4 | Đọc DTC Temp | temp_dtc_count, temp_dtc_code |
-| 5 | Xóa DTC Engine | clear_ok, mode04_count |
-| 6 | Xóa DTC Temp | clear_ok, mode04_count |
-| 7 | Đọc throttle | engine_throttle |
+**Completed Core 4-Node System (Under Final Testing & Documentation)**
 
-Các biến giám sát: `tx_count`, `rx_count`, `tx_fail`, `obd_invalid`, `last_nrc`, `esr`, `tec`, `rec`, `eng_err_code`, `eng_err_dtc`, `tmp_err_code`, `tmp_err_dtc`.
-
-### ECU Engine
-
-Quan sát `adc_raw_avg`, `motor_speed`, `pwm_ccr_val`, `enc_pulses_window`, `rpm_measured`, `rpm_filtered`, `com_rx_count`, `com_tx_count`, `com_tx_fail`.
-
-Các cờ `sim_fault_pot_open`, `sim_fault_enc_lost`, `sim_fault_misfire` dùng để kích hoạt lỗi giả lập.
-
-### ECU Temp
-
-Quan sát `temperature`, `sensor_ok`, `bme_ready`, `dtc`, `rx_count`, `tx_count`.
-
-## 8. Test cases đề xuất
+Đã hoàn thành đầy đủ 4 ECU trên mạng CAN 500 kbps (Master S32K144, Slave 1 Engine, Slave 2 Temp, Slave 3 HMI TFT cảm ứng) cùng chuẩn hóa CAN Matrix, báo lỗi chủ động và chẩn đoán OBD-II đa mã lỗi.
 
 Các kết quả dưới đây là kỳ vọng theo thiết kế, chưa phải biên bản kiểm thử thực tế.
 

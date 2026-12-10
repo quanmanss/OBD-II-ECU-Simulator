@@ -23,6 +23,10 @@
 #define DTC_ENCODER_FAULT       0x0335u
 #define DTC_OVERSPEED           0x0219u
 
+/* Ma DTC cho Slave 3 (ECU TFT / HMI) */
+#define DTC_TFT_DISPLAY_FAULT   0x9000u   /* B1000: Loi man hinh TFT ILI9341 */
+#define DTC_TFT_TOUCH_FAULT     0x9001u   /* B1001: Loi cam ung TFT XPT2046 */
+
 void DTC_Add(uint16_t code);
 void DTC_ClearAll(void);
 uint8_t DTC_GetCount(void);
